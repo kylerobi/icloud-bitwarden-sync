@@ -10,3 +10,7 @@ salt
 
 # Built app bundle
 *.app/
+
+# Python bytecode
+__pycache__/
+*.pyc

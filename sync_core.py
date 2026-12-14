@@ -12,6 +12,8 @@ import json
 import os
 import shutil
 import subprocess
+import time
+import types
 
 RES = os.path.dirname(os.path.abspath(__file__))
 ENGINE = os.path.join(RES, "sync_engine.py")
@@ -88,6 +90,74 @@ def choose_csv():
 
 # ----------------------------- bitwarden / keychain --------------------------
 
+# `bw` can block indefinitely when the server (especially a self-hosted
+# Vaultwarden) is slow, unreachable, or the URL is wrong. Always cap it, and
+# never let it read from the controlling terminal — there is none when the app
+# is launched from Finder, so a stray prompt would hang forever. These limits
+# keep the menu-bar app from freezing.
+BW_NET_TIMEOUT = 45   # login / sync: may contact the server
+BW_FAST_TIMEOUT = 20  # status / config / unlock / logout: local or quick
+
+
+def _bw(args, timeout, env=None, label="Bitwarden"):
+    """Run `bw <args>` with a hard timeout and no terminal stdin. On timeout
+    the process is killed and a CompletedProcess-like object with returncode
+    124 and an explanatory stderr is returned, so callers never block."""
+    try:
+        return subprocess.run(
+            ["bw", *args], capture_output=True, text=True,
+            stdin=subprocess.DEVNULL, timeout=timeout,
+            env=env if env is not None else os.environ)
+    except subprocess.TimeoutExpired as e:
+        out = e.stdout or ""
+        if isinstance(out, bytes):
+            out = out.decode(errors="replace")
+        return types.SimpleNamespace(
+            returncode=124, stdout=out,
+            stderr="%s timed out after %ss. Check that the server URL is "
+                   "correct and reachable from this Mac." % (label, timeout))
+
+
+# Connectivity hiccups worth retrying — e.g. when the Mac is switching between
+# Wi-Fi and a wired adapter and briefly has no route to the server.
+_TRANSIENT_NET = (
+    "ehostunreach", "enetunreach", "econnreset", "econnrefused", "etimedout",
+    "epipe", "socket hang up", "network is", "no route", "getaddrinfo",
+    "enotfound", "eai_again", "unable to fetch serverconfig", "fetcherror",
+    "timed out",
+)
+# Auth/credential problems — never retry these (risk of account lockout) and
+# never mistake them for a network blip.
+_AUTH_FAIL = (
+    "username or password", "invalid", "incorrect", "two-step", "two step",
+    "verification code", "credential", "api key", "unauthorized", "locked out",
+)
+
+
+def _is_transient_net(text):
+    t = (text or "").lower()
+    if any(k in t for k in _AUTH_FAIL):
+        return False
+    return any(k in t for k in _TRANSIENT_NET)
+
+
+def _bw_retry(args, timeout, env=None, label="Bitwarden", tries=3, backoff=2.0):
+    """Like _bw, but retry on a transient network error (not on auth errors)
+    so a momentary loss of route — common while networks are reshuffling —
+    doesn't fail the whole operation."""
+    r = None
+    for i in range(tries):
+        r = _bw(args, timeout, env=env, label=label)
+        if r.returncode == 0:
+            return r
+        combined = (getattr(r, "stderr", "") or "") + " " + \
+            (getattr(r, "stdout", "") or "")
+        if not _is_transient_net(combined) or i == tries - 1:
+            return r
+        time.sleep(backoff)
+    return r
+
+
 def have_bw():
     return shutil.which("bw") is not None
 
@@ -107,15 +177,15 @@ def kc_set(pw):
 
 def _unlock(master):
     env = dict(os.environ, BW_MASTER=master)
-    r = subprocess.run(["bw", "unlock", "--passwordenv", "BW_MASTER", "--raw"],
-                       capture_output=True, text=True, env=env)
+    r = _bw(["unlock", "--passwordenv", "BW_MASTER", "--raw"],
+            BW_FAST_TIMEOUT, env=env, label="Unlock")
     if r.returncode == 0 and r.stdout.strip():
         return r.stdout.strip(), ""
     return None, (r.stderr.strip() or r.stdout.strip())
 
 
 def bw_status():
-    r = subprocess.run(["bw", "status"], capture_output=True, text=True)
+    r = _bw(["status"], BW_FAST_TIMEOUT, label="Status")
     try:
         return json.loads(r.stdout)
     except (ValueError, TypeError):
@@ -127,8 +197,39 @@ def bw_authenticated():
 
 
 def bw_set_server(url):
-    subprocess.run(["bw", "config", "server", url],
-                   capture_output=True, text=True)
+    return _bw(["config", "server", url], BW_FAST_TIMEOUT, label="Set server")
+
+
+def server_reachable(url, timeout=6, tries=3, backoff=2.0):
+    """Quick connection probe for a self-hosted (Vaultwarden) server so an
+    unreachable or mistyped URL fails fast instead of making the sign-in hang.
+    Retries a few times, because a Mac switching between Wi-Fi and a wired
+    adapter can briefly have no route and then settle. Returns (True, "") if
+    the host answers at all (any HTTP status counts, and a TLS error still
+    means the host is up), or (False, reason) if we still can't connect, the
+    name won't resolve, or it keeps timing out."""
+    import urllib.request
+    import urllib.error
+    import ssl
+    probe = url.rstrip("/") + "/alive"
+    req = urllib.request.Request(probe, method="GET",
+                                 headers={"User-Agent": "icloud-bw-sync"})
+    reason = ""
+    for i in range(tries):
+        try:
+            urllib.request.urlopen(req, timeout=timeout)
+            return True, ""
+        except urllib.error.HTTPError:
+            return True, ""      # host answered (e.g. 404) — it's up
+        except ssl.SSLError:
+            return True, ""      # TLS issue, but the host is reachable
+        except urllib.error.URLError as e:
+            reason = str(getattr(e, "reason", e))
+        except Exception as e:   # malformed URL, etc.
+            reason = str(e)
+        if i < tries - 1:
+            time.sleep(backoff)
+    return False, reason
 
 
 def _login_result(r):
@@ -142,24 +243,26 @@ def _login_result(r):
 
 
 def bw_login_password(email, password, method=None, code=None):
-    cmd = ["bw", "login", email, password, "--raw"]
+    cmd = ["login", email, password, "--raw"]
     if method is not None and code:
-        cmd = ["bw", "login", email, password,
+        cmd = ["login", email, password,
                "--method", str(method), "--code", code, "--raw"]
-    return _login_result(subprocess.run(cmd, capture_output=True, text=True))
+    # Don't auto-retry once a 2FA code is in play — it can expire between tries
+    # and a stale code looks like an auth failure.
+    runner = _bw if (method is not None and code) else _bw_retry
+    return _login_result(runner(cmd, BW_NET_TIMEOUT, label="Login"))
 
 
 def bw_login_apikey(client_id, client_secret):
     env = dict(os.environ, BW_CLIENTID=client_id, BW_CLIENTSECRET=client_secret)
-    r = subprocess.run(["bw", "login", "--apikey"],
-                       capture_output=True, text=True, env=env)
+    r = _bw_retry(["login", "--apikey"], BW_NET_TIMEOUT, env=env, label="Login")
     if r.returncode == 0:
         return {"ok": True}
     return {"ok": False, "error": (r.stderr.strip() or r.stdout.strip())}
 
 
 def bw_logout():
-    subprocess.run(["bw", "logout"], capture_output=True, text=True)
+    _bw(["logout"], BW_FAST_TIMEOUT, label="Logout")
 
 
 def sign_in():
@@ -176,9 +279,19 @@ def sign_in():
     if not where or where == "Cancel":
         return False
     if where == "Self-hosted":
-        url = ask_text("Server URL:", "https://")
-        if not url:
+        url = ask_text("Server URL (e.g. https://vault.example.com):",
+                       "https://")
+        if not url or url.strip() in ("https://", "http://"):
             return False
+        url = url.strip()
+        ok, reason = server_reachable(url)
+        if not ok:
+            retry = alert(
+                "Can't reach that server:\n\n%s\n\nCheck the URL and that this "
+                "Mac can connect to it (VPN, Tailscale, local network)." % reason,
+                buttons=("Cancel", "Try anyway"), icon="caution")
+            if retry != "Try anyway":
+                return False
         bw_set_server(url)
     else:
         bw_set_server("https://bitwarden.com")
@@ -267,13 +380,16 @@ def run_sync(session, apply, csv_path):
     {'ok': False, 'error': str}. Wipes the export on success."""
     ensure_dirs()
     env = dict(os.environ, BW_SESSION=session)
-    subprocess.run(["bw", "sync"], env=env, capture_output=True, text=True)
+    s = _bw_retry(["sync"], BW_NET_TIMEOUT, env=env, label="Vault sync")
+    if s.returncode != 0 and _is_transient_net(
+            (getattr(s, "stderr", "") or "") + (getattr(s, "stdout", "") or "")):
+        return {"ok": False, "error": s.stderr or s.stdout}
     cmd = ["/usr/bin/python3", "-I", ENGINE, "--apple-csv", csv_path,
            "--state-dir", STATE_DIR, "--out-dir", OUT_DIR]
     if apply:
         cmd.append("--apply")
     r = subprocess.run(cmd, capture_output=True, text=True, env=env)
-    subprocess.run(["bw", "lock"], capture_output=True, text=True)
+    _bw(["lock"], BW_FAST_TIMEOUT, label="Lock")
     if r.returncode != 0:
         return {"ok": False, "error": (r.stderr.strip() or r.stdout.strip())}
     secure_delete(csv_path)
