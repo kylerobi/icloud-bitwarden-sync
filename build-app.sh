@@ -66,7 +66,11 @@ cat > "$APP/Contents/MacOS/run" <<'RUN'
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 DIR="$(cd "$(dirname "$0")" && pwd)"
 RES="$DIR/../Resources"
-exec "$RES/venv/bin/python3" "$RES/menubar_app.py"
+# Do NOT `exec` here: when launched via Finder/LaunchServices, exec-replacing
+# this stub detaches the process from the app registration and the menu-bar
+# status item never appears. Keeping this shell as the parent and running
+# Python as its child preserves the status item.
+"$RES/venv/bin/python3" "$RES/menubar_app.py"
 RUN
 chmod +x "$APP/Contents/MacOS/run"
 

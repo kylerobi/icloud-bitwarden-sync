@@ -128,4 +128,15 @@ class SyncApp(rumps.App):
 
 
 if __name__ == "__main__":
-    SyncApp().run()
+    app = SyncApp()
+    # The bundle launches via a shell stub that exec's the venv Python, so the
+    # process doesn't inherit the .app's LSUIElement identity. Set the menu-bar
+    # agent (accessory) policy explicitly so the status item actually appears.
+    try:
+        from AppKit import (NSApplication,
+                            NSApplicationActivationPolicyAccessory)
+        NSApplication.sharedApplication().setActivationPolicy_(
+            NSApplicationActivationPolicyAccessory)
+    except Exception:
+        pass
+    app.run()
