@@ -21,8 +21,11 @@ import sync_core as c  # noqa: E402
 
 class SyncApp(rumps.App):
     def __init__(self):
-        icon = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                            "menubar.png")
+        # Use the bundle's Resources dir when frozen (py2app sets RESOURCEPATH);
+        # fall back to this file's dir when running loose from source.
+        res = os.environ.get("RESOURCEPATH") or \
+            os.path.dirname(os.path.abspath(__file__))
+        icon = os.path.join(res, "menubar.png")
         if os.path.exists(icon):
             # Template image adapts to light/dark menu bars automatically.
             super().__init__("", icon=icon, template=True, quit_button=None)

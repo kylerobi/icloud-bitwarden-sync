@@ -15,8 +15,10 @@ import subprocess
 import time
 import types
 
-RES = os.path.dirname(os.path.abspath(__file__))
-ENGINE = os.path.join(RES, "sync_engine.py")
+# Resources dir. When frozen by py2app the Python modules live inside a zip, so
+# __file__ isn't the bundle's Resources folder — py2app exports RESOURCEPATH for
+# exactly this. Fall back to this file's dir when running loose from source.
+RES = os.environ.get("RESOURCEPATH") or os.path.dirname(os.path.abspath(__file__))
 STATE_DIR = os.path.expanduser("~/.config/icloud-bw-sync")
 OUT_DIR = os.path.expanduser("~/PasswordSync/out")
 REPORT = os.path.join(OUT_DIR, "sync-report.txt")
@@ -36,7 +38,7 @@ os.environ["PATH"] = _BIN + ":/opt/homebrew/bin:/usr/local/bin:" + \
 
 def _osa(script):
     r = subprocess.run(["osascript", "-e", script],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding="utf-8")
     return r.returncode, r.stdout.strip()
 
 
@@ -106,6 +108,7 @@ def _bw(args, timeout, env=None, label="Bitwarden"):
     try:
         return subprocess.run(
             ["bw", *args], capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
             stdin=subprocess.DEVNULL, timeout=timeout,
             env=env if env is not None else os.environ)
     except subprocess.TimeoutExpired as e:
@@ -165,14 +168,15 @@ def have_bw():
 def kc_get():
     r = subprocess.run(
         ["security", "find-generic-password", "-w", "-s", KC_SERVICE,
-         "-a", KC_ACCOUNT], capture_output=True, text=True)
+         "-a", KC_ACCOUNT], capture_output=True, text=True, encoding="utf-8")
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
 def kc_set(pw):
     subprocess.run(
         ["security", "add-generic-password", "-U", "-s", KC_SERVICE,
-         "-a", KC_ACCOUNT, "-w", pw], capture_output=True, text=True)
+         "-a", KC_ACCOUNT, "-w", pw], capture_output=True, text=True,
+        encoding="utf-8")
 
 
 def _unlock(master):
@@ -384,13 +388,19 @@ def run_sync(session, apply, csv_path):
     if s.returncode != 0 and _is_transient_net(
             (getattr(s, "stderr", "") or "") + (getattr(s, "stdout", "") or "")):
         return {"ok": False, "error": s.stderr or s.stdout}
-    cmd = ["/usr/bin/python3", "-I", ENGINE, "--apple-csv", csv_path,
-           "--state-dir", STATE_DIR, "--out-dir", OUT_DIR]
-    if apply:
-        cmd.append("--apply")
-    r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    # Run the merge engine in-process: self-contained, so the app needs no
+    # external Python interpreter (works inside the py2app bundle). The engine
+    # calls the bundled `bw` for reads/writes and passes the session explicitly.
+    import sync_engine
+    try:
+        summary = sync_engine.run(csv_path, OUT_DIR, session,
+                                  state_dir=STATE_DIR, apply=apply)
+    except sync_engine.SyncError as e:
+        _bw(["lock"], BW_FAST_TIMEOUT, label="Lock")
+        return {"ok": False, "error": str(e)}
+    except Exception as e:  # noqa: BLE001 - surface anything unexpected to the UI
+        _bw(["lock"], BW_FAST_TIMEOUT, label="Lock")
+        return {"ok": False, "error": "Sync engine error: %s" % e}
     _bw(["lock"], BW_FAST_TIMEOUT, label="Lock")
-    if r.returncode != 0:
-        return {"ok": False, "error": (r.stderr.strip() or r.stdout.strip())}
     secure_delete(csv_path)
-    return {"ok": True, "summary": r.stdout.strip()}
+    return {"ok": True, "summary": summary.strip()}

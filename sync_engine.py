@@ -43,11 +43,16 @@ from urllib.parse import urlparse
 APPLE_COLUMNS = ["Title", "URL", "Username", "Password", "Notes", "OTPAuth"]
 
 
+class SyncError(Exception):
+    """A handled, user-facing failure (bad input, bw error, etc.)."""
+
+
 # ----------------------------- helpers ---------------------------------------
 
 def die(msg):
-    sys.stderr.write("error: " + msg + "\n")
-    sys.exit(2)
+    # Raised so the app can run the engine in-process and show the message;
+    # main() turns it back into a stderr line + exit code for CLI use.
+    raise SyncError(msg)
 
 
 def norm_domain(url):
@@ -80,11 +85,11 @@ def load_salt(state_dir):
     os.makedirs(state_dir, mode=0o700, exist_ok=True)
     path = os.path.join(state_dir, "salt")
     if os.path.exists(path):
-        with open(path, "r") as fh:
+        with open(path, "r", encoding="utf-8") as fh:
             return fh.read().strip()
     salt = secrets.token_hex(32)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as fh:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(salt)
     return salt
 
@@ -134,7 +139,8 @@ def load_apple(path):
 
 def bw(args, session, stdin=None):
     cmd = ["bw"] + args + ["--session", session, "--nointeraction"]
-    res = subprocess.run(cmd, input=stdin, capture_output=True, text=True)
+    res = subprocess.run(cmd, input=stdin, capture_output=True, text=True,
+                         encoding="utf-8")
     if res.returncode != 0:
         die("bw %s failed: %s" % (" ".join(args), res.stderr.strip()))
     return res.stdout
@@ -171,14 +177,14 @@ def load_bw(session):
 def load_baseline(path):
     if not os.path.exists(path):
         return {}
-    with open(path, "r") as fh:
+    with open(path, "r", encoding="utf-8") as fh:
         return json.load(fh)
 
 
 def save_baseline(path, baseline):
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as fh:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
         json.dump(baseline, fh, indent=2, sort_keys=True)
 
 
@@ -312,33 +318,27 @@ def write_report(path, plan, apple_amb, bw_amb, applied):
         for k in sorted(bw_amb):
             lines.append("  - bitwarden: " + k.replace("\x00", " | "))
         lines.append("")
-    with open(path, "w") as fh:
+    with open(path, "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
 
 
 # ----------------------------- main ------------------------------------------
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--apple-csv", required=True)
-    ap.add_argument("--state-dir", default=os.path.expanduser("~/.config/icloud-bw-sync"))
-    ap.add_argument("--out-dir", required=True,
-                    help="where apple-import.csv and sync-report.txt are written")
-    ap.add_argument("--apply", action="store_true",
-                    help="actually write to Bitwarden and update the baseline")
-    args = ap.parse_args()
-
-    session = os.environ.get("BW_SESSION")
+def run(apple_csv, out_dir, session,
+        state_dir=os.path.expanduser("~/.config/icloud-bw-sync"), apply=False):
+    """Run one sync and return a summary string (no secrets). Writes the report
+    and apple-import.csv into out_dir. Raises SyncError on a handled failure.
+    Called by main() (CLI) and in-process by the menu-bar app."""
     if not session:
         die("BW_SESSION is not set (the wrapper should unlock the vault first).")
-    if not os.path.exists(args.apple_csv):
-        die("Apple CSV not found: " + args.apple_csv)
+    if not os.path.exists(apple_csv):
+        die("Apple CSV not found: " + apple_csv)
 
-    os.makedirs(args.out_dir, mode=0o700, exist_ok=True)
-    salt = load_salt(args.state_dir)
-    baseline_path = os.path.join(args.state_dir, "baseline.json")
+    os.makedirs(out_dir, mode=0o700, exist_ok=True)
+    salt = load_salt(state_dir)
+    baseline_path = os.path.join(state_dir, "baseline.json")
 
-    apple, apple_amb = load_apple(args.apple_csv)
+    apple, apple_amb = load_apple(apple_csv)
     bwd, bw_amb = load_bw(session)
     baseline = load_baseline(baseline_path)
 
@@ -346,13 +346,13 @@ def main():
 
     # Bitwarden->Apple leg: always write the import file (it is just a file you
     # choose whether to import); plaintext, 0600.
-    import_path = os.path.join(args.out_dir, "apple-import.csv")
+    import_path = os.path.join(out_dir, "apple-import.csv")
     if plan["to_apple_csv"]:
         write_apple_import(import_path, plan["to_apple_csv"])
     elif os.path.exists(import_path):
         os.remove(import_path)
 
-    if args.apply:
+    if apply:
         for e in plan["create_in_bw"]:
             bw_create_login(e, session)
         for b, new_pw, _label in plan["update_bw_pw"]:
@@ -369,19 +369,40 @@ def main():
             }
         save_baseline(baseline_path, new_baseline(apple, bwd, salt))
 
-    report_path = os.path.join(args.out_dir, "sync-report.txt")
-    write_report(report_path, plan, apple_amb, bw_amb, args.apply)
+    report_path = os.path.join(out_dir, "sync-report.txt")
+    write_report(report_path, plan, apple_amb, bw_amb, apply)
 
-    # Summary to stdout (no secrets).
-    sys.stdout.write(
-        "done (%s). created=%d updated=%d to-apple=%d conflicts=%d deletions=%d skipped=%d\n"
-        % ("applied" if args.apply else "dry-run",
+    # Summary (no secrets).
+    out = [
+        "done (%s). created=%d updated=%d to-apple=%d conflicts=%d "
+        "deletions=%d skipped=%d"
+        % ("applied" if apply else "dry-run",
            len(plan["create_in_bw"]), len(plan["update_bw_pw"]),
            len(plan["to_apple_csv"]), len(plan["conflicts"]),
-           len(plan["deletions"]), len(apple_amb) + len(bw_amb)))
-    sys.stdout.write("report: %s\n" % report_path)
+           len(plan["deletions"]), len(apple_amb) + len(bw_amb)),
+        "report: %s" % report_path,
+    ]
     if plan["to_apple_csv"]:
-        sys.stdout.write("to import into Apple Passwords: %s\n" % import_path)
+        out.append("to import into Apple Passwords: %s" % import_path)
+    return "\n".join(out) + "\n"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--apple-csv", required=True)
+    ap.add_argument("--state-dir", default=os.path.expanduser("~/.config/icloud-bw-sync"))
+    ap.add_argument("--out-dir", required=True,
+                    help="where apple-import.csv and sync-report.txt are written")
+    ap.add_argument("--apply", action="store_true",
+                    help="actually write to Bitwarden and update the baseline")
+    args = ap.parse_args()
+    try:
+        summary = run(args.apple_csv, args.out_dir, os.environ.get("BW_SESSION"),
+                      state_dir=args.state_dir, apply=args.apply)
+    except SyncError as e:
+        sys.stderr.write("error: " + str(e) + "\n")
+        sys.exit(2)
+    sys.stdout.write(summary)
 
 
 if __name__ == "__main__":

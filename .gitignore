@@ -11,6 +11,13 @@ salt
 # Built app bundle
 *.app/
 
+# py2app / build artifacts
+build/
+dist/
+.buildenv/
+bin/
+*.egg-info/
+
 # Python bytecode
 __pycache__/
 *.pyc

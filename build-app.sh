@@ -1,45 +1,66 @@
 #!/bin/bash
-# Assemble the menu-bar app "iCloud-Bitwarden Sync.app" from the source files
-# in this folder. Builds locally (no Gatekeeper quarantine) and bundles a small
-# virtualenv containing `rumps` for the menu-bar item. Needs internet once, to
-# pip-install rumps. Run on your Mac:
+# Build the menu-bar app "iCloud-Bitwarden Sync.app" with py2app.
+#
+# py2app bundles its own Python framework and a native launcher named after the
+# app, so the app:
+#   * shows as "iCloud-Bitwarden Sync" (with its icon) in Activity Monitor,
+#   * runs with no dependency on the system or Xcode Python, and
+#   * carries the native (no-Rosetta) `bw` CLI inside it.
+#
+# Needs internet once (to pip-install rumps + py2app and download bw) and a
+# python.org framework build of Python 3 (py2app needs a framework build).
+# Run on your Mac:
 #     chmod +x build-app.sh && ./build-app.sh
 set -euo pipefail
 
 SRC="$(cd "$(dirname "$0")" && pwd)"
-APP="$HOME/Applications/iCloud-Bitwarden Sync.app"
+cd "$SRC"
+APP_NAME="iCloud-Bitwarden Sync"
+DEST="$HOME/Applications/$APP_NAME.app"
 
-for f in menubar_app.py app_main.py sync_core.py sync_engine.py; do
+for f in menubar_app.py sync_core.py sync_engine.py setup.py \
+         icon/AppIcon.icns icon/menubar.png icon/menubar@2x.png; do
   [ -f "$SRC/$f" ] || { echo "missing $f next to build-app.sh"; exit 1; }
 done
 
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$SRC/menubar_app.py" "$SRC/app_main.py" "$SRC/sync_core.py" \
-   "$SRC/sync_engine.py" "$APP/Contents/Resources/"
-# App icon (Finder/Get Info) and the menu-bar template icon.
-cp "$SRC/icon/AppIcon.icns" "$APP/Contents/Resources/" 2>/dev/null || true
-cp "$SRC/icon/menubar.png" "$SRC/icon/menubar@2x.png" \
-   "$APP/Contents/Resources/" 2>/dev/null || true
+# --- pick a python.org framework build (py2app requires a framework build) ---
+PYBUILD=""
+for p in /usr/local/bin/python3 \
+         /Library/Frameworks/Python.framework/Versions/*/bin/python3; do
+  [ -x "$p" ] || continue
+  fw="$("$p" -c 'import sysconfig;print(sysconfig.get_config_var("PYTHONFRAMEWORKPREFIX") or "")' 2>/dev/null || true)"
+  arch="$("$p" -c 'import platform;print(platform.machine())' 2>/dev/null || true)"
+  if [ "$fw" = "/Library/Frameworks" ] && [ "$arch" = "$(uname -m)" ]; then
+    PYBUILD="$p"; break
+  fi
+done
+if [ -z "$PYBUILD" ]; then
+  echo "No python.org framework build of Python found for $(uname -m)."
+  echo "Install one from https://www.python.org/downloads/macos/ and re-run."
+  exit 1
+fi
+echo "Using framework Python: $PYBUILD ($("$PYBUILD" --version 2>&1))"
 
-echo "Creating virtualenv and installing rumps (needs internet)…"
-/usr/bin/python3 -m venv "$APP/Contents/Resources/venv"
-"$APP/Contents/Resources/venv/bin/python3" -m pip install --quiet --upgrade pip
-"$APP/Contents/Resources/venv/bin/python3" -m pip install --quiet rumps
+# --- fresh build venv (keeps the repo clean; app embeds the framework Python) -
+BUILD="$SRC/.buildenv"
+rm -rf "$BUILD" build dist
+"$PYBUILD" -m venv "$BUILD"
+"$BUILD/bin/python3" -m pip install --quiet --upgrade pip
+echo "Installing rumps + py2app (needs internet)…"
+"$BUILD/bin/python3" -m pip install --quiet rumps py2app
 
-echo "Downloading the native Bitwarden CLI and bundling it (needs internet)…"
-BIN="$APP/Contents/Resources/bin"
-mkdir -p "$BIN"
+# --- download the native (arch-matched) Bitwarden CLI into ./bin -------------
+echo "Downloading the native Bitwarden CLI (needs internet)…"
+BIN="$SRC/bin"
+rm -rf "$BIN"; mkdir -p "$BIN"
 TMP="$(mktemp -d)"
-# Pick the CLI build that matches this Mac's CPU, so it runs natively with no
-# Rosetta. Bitwarden ships per-arch macOS binaries on its GitHub releases.
 case "$(uname -m)" in
   arm64)  BW_RE='bw-oss-macos-arm64-.*\.zip$' ;;
   x86_64) BW_RE='bw-oss-macos-[0-9].*\.zip$' ;;
   *) echo "Unsupported CPU: $(uname -m)"; exit 1 ;;
 esac
 BW_URL="$(curl -fsL "https://api.github.com/repos/bitwarden/clients/releases?per_page=30" \
-  | /usr/bin/python3 -c "
+  | "$PYBUILD" -c "
 import sys, json, re
 pat = re.compile(sys.argv[1])
 for r in json.load(sys.stdin):
@@ -48,68 +69,48 @@ for r in json.load(sys.stdin):
             if pat.search(a['name']):
                 print(a['browser_download_url']); raise SystemExit
 " "$BW_RE")"
-if [ -z "$BW_URL" ]; then
-  echo "Could not find a native Bitwarden CLI build for $(uname -m). Re-run later."
-  exit 1
-fi
-if ! curl -fL "$BW_URL" -o "$TMP/bw.zip"; then
-  echo "Could not download the Bitwarden CLI. Check your connection and re-run."
-  exit 1
-fi
+[ -n "$BW_URL" ] || { echo "Could not find a native bw build for $(uname -m)."; exit 1; }
+curl -fL "$BW_URL" -o "$TMP/bw.zip" || { echo "Could not download bw."; exit 1; }
 unzip -oq "$TMP/bw.zip" -d "$BIN"
 chmod +x "$BIN/bw"
 rm -rf "$TMP"
 
-cat > "$APP/Contents/MacOS/run" <<'RUN'
-#!/bin/bash
-# Finder-launched apps get a minimal PATH; add Homebrew locations for `bw`.
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-DIR="$(cd "$(dirname "$0")" && pwd)"
-RES="$DIR/../Resources"
-# Do NOT `exec` here: when launched via Finder/LaunchServices, exec-replacing
-# this stub detaches the process from the app registration and the menu-bar
-# status item never appears. Keeping this shell as the parent and running
-# Python as its child preserves the status item.
-"$RES/venv/bin/python3" "$RES/menubar_app.py"
-RUN
-chmod +x "$APP/Contents/MacOS/run"
+# --- build the app with py2app ----------------------------------------------
+echo "Building the app bundle with py2app…"
+"$BUILD/bin/python3" setup.py py2app >/dev/null
 
-# LSUIElement=true -> lives only in the menu bar, no Dock icon.
-cat > "$APP/Contents/Info.plist" <<'PL'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
-  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleName</key><string>iCloud-Bitwarden Sync</string>
-  <key>CFBundleDisplayName</key><string>iCloud-Bitwarden Sync</string>
-  <key>CFBundleIdentifier</key><string>local.icloud-bw-sync</string>
-  <key>CFBundleExecutable</key><string>run</string>
-  <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>1.0</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>LSMinimumSystemVersion</key><string>13.0</string>
-  <key>LSUIElement</key><true/>
-  <key>NSHighResolutionCapable</key><true/>
-</dict>
-</plist>
-PL
+BUILT="$SRC/dist/$APP_NAME.app"
+[ -d "$BUILT" ] || { echo "py2app did not produce $BUILT"; exit 1; }
 
-# Clear the quarantine flag (from the downloaded bw) across the bundle so it
-# launches without "unidentified developer" prompts.
-xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
+# `bw` is a Node `pkg` binary with its JS payload appended after the Mach-O.
+# Re-signing it (py2app may, and `--deep` definitely does) shifts that payload
+# and breaks it ("Pkg: Error reading from file"). So restore the pristine copy
+# and seal the app WITHOUT --deep: bw is in Resources/bin (not a nested-code
+# location), so codesign seals it by hash as a resource and keeps its own
+# Bitwarden signature intact, which is what lets it run on arm64.
+cp "$BIN/bw" "$BUILT/Contents/Resources/bin/bw"
+chmod +x "$BUILT/Contents/Resources/bin/bw"
 
-# Sanity-check that the native bw runs (no Rosetta needed).
-if ! "$BIN/bw" --version >/dev/null 2>&1; then
-  echo
-  echo "Heads up: the bundled bw didn't run. Re-run this installer; if it keeps"
-  echo "failing, your network may have blocked the CLI download."
+# py2app records the build venv's python path in Info.plist (metadata only, not
+# used at runtime). Neutralize it so no local build path ships in the app.
+/usr/libexec/PlistBuddy -c "Set :PythonInfoDict:PythonExecutable python3" \
+  "$BUILT/Contents/Info.plist" 2>/dev/null || true
+
+codesign --force --sign - "$BUILT" >/dev/null 2>&1 || true
+xattr -dr com.apple.quarantine "$BUILT" 2>/dev/null || true
+
+# --- install into ~/Applications --------------------------------------------
+mkdir -p "$HOME/Applications"
+rm -rf "$DEST"
+ditto "$BUILT" "$DEST"
+xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
+
+# --- sanity checks -----------------------------------------------------------
+if ! "$DEST/Contents/Resources/bin/bw" --version >/dev/null 2>&1; then
+  echo "Heads up: the bundled bw didn't run; re-run this installer."
 fi
 
 echo
-echo "Built: $APP"
-echo "A lock icon appears in the menu bar when you launch it. Everything —"
-echo "sign-in included — happens in the app; no Terminal needed from here on."
-echo "If you move the app later, run this installer again (the bundled Python"
-echo "environment is tied to its build location)."
+echo "Built and installed: $DEST"
+echo "It shows as \"$APP_NAME\" in Activity Monitor and needs no system Python."
+echo "A lock icon appears in the menu bar when you launch it."

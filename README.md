@@ -63,8 +63,11 @@ automatic:
 
 - macOS 13+ with the **Passwords** app.
 - **Internet access** the first time you build (the installer downloads the
-  Bitwarden CLI and the `rumps` library and bundles them into the app).
-- **Python 3**: `xcode-select --install` if `python3 -V` fails.
+  Bitwarden CLI, `rumps`, and py2app, and bundles them into the app).
+- A **python.org framework build of Python 3** to *build* the app (py2app
+  requires a framework build). Grab one from
+  <https://www.python.org/downloads/macos/> if you don't have it. The built app
+  embeds its own Python, so running it needs no Python installed at all.
 
 The Bitwarden CLI is **bundled into the app** by the installer — nothing to
 install separately, and you sign in from the app, never the Terminal.
@@ -78,10 +81,12 @@ A lock icon lives in the macOS menu bar; click it to sync.
 executable bit; then run `chmod +x Install.command` once, or just run
 `./build-app.sh`.)
 
-The installer assembles `~/Applications/iCloud-Bitwarden Sync.app`, bundling a
-small virtualenv with [`rumps`](https://github.com/jaredks/rumps) for the
-menu-bar item **and the Bitwarden CLI itself** — so there's nothing else to
-install. It runs as a menu-bar-only agent (no Dock icon).
+The installer (py2app) builds `~/Applications/iCloud-Bitwarden Sync.app` as a
+**self-contained bundle**: its own Python, [`rumps`](https://github.com/jaredks/rumps)
+for the menu-bar item, **and the native Bitwarden CLI** — so there's nothing
+else to install and no dependency on the system or Xcode Python. It runs as a
+menu-bar-only agent (no Dock icon) and shows as "iCloud-Bitwarden Sync" (with
+its icon) in Activity Monitor. Being self-contained, it's also safe to move.
 
 > The installer picks the Bitwarden CLI build matching your Mac's CPU (Apple
 > Silicon or Intel), so it runs **natively — no Rosetta required**.
@@ -137,7 +142,8 @@ Drop an export into the watched folder and the sync runs on its own. Import
 | `menubar_app.py` | The menu-bar (status bar) app. |
 | `app_main.py` | No-dependency one-shot variant (same flow, no menu bar). |
 | `Install.command` | Double-click installer (runs `build-app.sh`). |
-| `build-app.sh` | Assembles the `.app`, bundling `rumps` and the `bw` CLI. |
+| `build-app.sh` | Builds the self-contained `.app` with py2app (bundles Python, `rumps`, native `bw`). |
+| `setup.py` | py2app build config (bundle metadata, icon, resources). |
 | `sync.sh` | Headless wrapper: unlock, run, wipe export. |
 | `com.user.icloud-bw-sync.plist` | `launchd` agent for auto-on-export. |
 
