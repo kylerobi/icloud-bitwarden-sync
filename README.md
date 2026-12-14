@@ -23,6 +23,16 @@ Grab the prebuilt app from the
 > Mac, [build from source](#option-a--the-menu-bar-app) instead — the installer
 > fetches the native binary for your CPU.
 
+## Screenshots
+
+Everything happens in small native macOS dialogs from the menu-bar app — sign in,
+pick your server, unlock, and review the result:
+
+| | |
+|---|---|
+| ![Sign-in method](docs/screenshots/01-signin.png) | ![Choose server](docs/screenshots/02-server.png) |
+| ![Master password](docs/screenshots/03-password.png) | ![Dry-run summary](docs/screenshots/04-summary.png) |
+
 ## What's automatic, and what isn't
 
 Apple provides no API to read or write iCloud passwords in the background — by
