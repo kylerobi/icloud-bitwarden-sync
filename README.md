@@ -137,6 +137,13 @@ Drop an export into the watched folder and the sync runs on its own. Import
 - Automatic change-propagation covers **passwords**. New entries carry notes and
   TOTP across; edited notes/TOTP don't propagate on their own yet.
 
+## Contributing
+
+Contributions are welcome. This repository is the single upstream for the
+project — please send improvements here as **pull requests** against `main`
+rather than publishing modified copies elsewhere, so fixes and features land in
+one place for everyone. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## License
 
-MIT. See [LICENSE](LICENSE).
+**MIT** — you're free to use, modify, and distribute it. See [LICENSE](LICENSE).
