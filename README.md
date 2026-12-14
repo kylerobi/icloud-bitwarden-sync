@@ -34,24 +34,33 @@ automatic:
 - **Bitwarden CLI**: `brew install bitwarden-cli`, then `bw login` once.
 - **Python 3**: `xcode-select --install` if `python3 -V` fails.
 
-## Option A — the app
+## Option A — the menu-bar app
+
+A lock icon lives in the macOS menu bar; click it to sync.
 
 ```sh
 chmod +x build-app.sh
 ./build-app.sh
 ```
 
-This assembles `~/Applications/iCloud-Bitwarden Sync.app`. First launch only:
-right-click it in Finder → **Open** (clears Gatekeeper for an unsigned local
-app). Then just double-click it. It walks you through:
+This assembles `~/Applications/iCloud-Bitwarden Sync.app`, bundling a small
+virtualenv with [`rumps`](https://github.com/jaredks/rumps) for the menu-bar
+item (needs internet once, at build time). First launch only: right-click it in
+Finder → **Open** (clears Gatekeeper for an unsigned local app). After that it
+runs as a menu-bar-only agent (no Dock icon).
 
-1. **Dry run** or **Sync now**.
+Click the menu-bar icon → choose an action:
+
+1. **Dry run (preview)** or **Sync now (apply)**.
 2. Pick your export CSV.
 3. Enter your Bitwarden master password (offers to save it to the Keychain so
    you're not asked again).
-4. Shows a summary, with buttons to open the report or reveal the import file.
+4. A summary appears, with buttons to open the report or reveal the import file.
 
 Start with a **Dry run** and read the report before your first real sync.
+
+> No-dependency fallback: `python3 app_main.py` runs the same flow as a one-shot
+> (no menu bar, no `rumps`), straight from Terminal.
 
 ## Option B — headless, auto on export
 
@@ -79,8 +88,10 @@ Drop an export into the watched folder and the sync runs on its own. Import
 | File | Purpose |
 |------|---------|
 | `sync_engine.py` | The merge engine (parse, 3-way reconcile, write). |
-| `app_main.py` | The app's native-dialog controller. |
-| `build-app.sh` | Assembles the `.app` bundle locally. |
+| `sync_core.py` | Shared helpers: dialogs, Keychain, unlock, run. |
+| `menubar_app.py` | The menu-bar (status bar) app. |
+| `app_main.py` | No-dependency one-shot variant (same flow, no menu bar). |
+| `build-app.sh` | Assembles the `.app` bundle (with a `rumps` venv) locally. |
 | `sync.sh` | Headless wrapper: unlock, run, wipe export. |
 | `com.user.icloud-bw-sync.plist` | `launchd` agent for auto-on-export. |
 
