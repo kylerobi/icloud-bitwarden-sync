@@ -15,15 +15,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sync_core as c  # noqa: E402
 
 
-def _menu(items, prompt):
-    lst = "{" + ", ".join(c._q(i) for i in items) + "}"
-    rc, out = c._osa(
-        "set r to choose from list %s with prompt %s with title %s\n"
-        'if r is false then\nreturn "~CANCEL~"\nelse\nreturn item 1 of r\n'
-        "end if" % (lst, c._q(prompt), c._q(c.APP)))
-    return None if (rc != 0 or out == "~CANCEL~") else out
-
-
 def main():
     c.ensure_dirs()
     if not c.have_bw():
@@ -32,8 +23,10 @@ def main():
                 "  once in Terminal.", icon="stop")
         return
 
-    choice = _menu(["Sync now (apply changes)", "Dry run (preview only)",
-                    "Open last report", "Quit"], "What would you like to do?")
+    choice = c.choose_list(
+        ["Sync now (apply changes)", "Dry run (preview only)",
+         "Sign in to Bitwarden", "Open last report", "Quit"],
+        "What would you like to do?")
     if not choice or choice == "Quit":
         return
     if choice == "Open last report":
@@ -42,8 +35,14 @@ def main():
         else:
             c.alert("No report yet — run a sync or dry run first.")
         return
+    if choice == "Sign in to Bitwarden":
+        if c.sign_in():
+            c.alert("Signed in. You can now run a sync or dry run.")
+        return
 
     apply = choice.startswith("Sync now")
+    if not c.sign_in():
+        return
     csv_path = c.choose_csv()
     if not csv_path:
         return

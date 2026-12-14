@@ -31,7 +31,8 @@ automatic:
 ## Requirements
 
 - macOS 13+ with the **Passwords** app.
-- **Bitwarden CLI**: `brew install bitwarden-cli`, then `bw login` once.
+- **Bitwarden CLI**: `brew install bitwarden-cli`. Used only in the background —
+  you **sign in from the app**, not the Terminal.
 - **Python 3**: `xcode-select --install` if `python3 -V` fails.
 
 ## Option A — the menu-bar app
@@ -56,6 +57,14 @@ Click the menu-bar icon → choose an action:
 3. Enter your Bitwarden master password (offers to save it to the Keychain so
    you're not asked again).
 4. A summary appears, with buttons to open the report or reveal the import file.
+
+**Signing in — from the app, no Terminal.** The first time you sync (or via the
+menu's **Sign in to Bitwarden**), the app guides you through `bw login` under
+the hood: pick **bitwarden.com** or self-hosted, then sign in with **email +
+master password** (it prompts for a 2FA code if your account needs one) or with
+an **API key** (which skips 2FA). The menu also has **Account status** and
+**Sign out**. The only Terminal step is the one-time `brew install
+bitwarden-cli` above.
 
 Start with a **Dry run** and read the report before your first real sync.
 

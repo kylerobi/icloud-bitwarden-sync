@@ -29,6 +29,10 @@ class SyncApp(rumps.App):
             "Open last report",
             "Reveal import file",
             None,
+            "Sign in to Bitwarden",
+            "Account status",
+            "Sign out",
+            None,
             "Quit",
         ]
 
@@ -39,6 +43,8 @@ class SyncApp(rumps.App):
             c.alert("The Bitwarden CLI (bw) isn't installed.\n\n"
                     "Install it with Homebrew:\n    brew install bitwarden-cli\n"
                     "\nthen run  bw login  once in Terminal.", icon="stop")
+            return
+        if not c.sign_in():
             return
         csv_path = c.choose_csv()
         if not csv_path:
@@ -87,6 +93,28 @@ class SyncApp(rumps.App):
         else:
             c.alert("No import file right now — nothing from Bitwarden to "
                     "import into Apple at the moment.")
+
+    @rumps.clicked("Sign in to Bitwarden")
+    def sign_in_item(self, _):
+        if c.sign_in():
+            s = c.bw_status()
+            rumps.notification(c.APP, "Signed in",
+                               s.get("userEmail") or "Ready to sync")
+
+    @rumps.clicked("Account status")
+    def account_status(self, _):
+        s = c.bw_status()
+        c.alert("Status:  %s\nServer:  %s\nAccount: %s"
+                % (s.get("status", "?"),
+                   s.get("serverUrl") or "bitwarden.com",
+                   s.get("userEmail") or "—"))
+
+    @rumps.clicked("Sign out")
+    def sign_out_item(self, _):
+        if c.alert("Sign out of Bitwarden on this Mac?",
+                   buttons=("Cancel", "Sign out")) == "Sign out":
+            c.bw_logout()
+            rumps.notification(c.APP, "Signed out", "")
 
     @rumps.clicked("Quit")
     def quit_app(self, _):

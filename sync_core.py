@@ -8,6 +8,7 @@ No passwords are stored by this module; the master password lives in the
 macOS Keychain (if the user opts in), and the plaintext export is wiped.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -59,6 +60,22 @@ def ask_secret(prompt):
     return None if rc != 0 else out
 
 
+def ask_text(prompt, default=""):
+    rc, out = _osa(
+        "text returned of (display dialog %s with title %s default answer %s)"
+        % (_q(prompt), _q(APP), _q(default)))
+    return None if rc != 0 else out
+
+
+def choose_list(items, prompt):
+    lst = "{" + ", ".join(_q(i) for i in items) + "}"
+    rc, out = _osa(
+        "set r to choose from list %s with prompt %s with title %s\n"
+        'if r is false then\nreturn "~CANCEL~"\nelse\nreturn item 1 of r\n'
+        "end if" % (lst, _q(prompt), _q(APP)))
+    return None if (rc != 0 or out == "~CANCEL~") else out
+
+
 def choose_csv():
     rc, out = _osa(
         "POSIX path of (choose file with prompt %s of type "
@@ -93,6 +110,117 @@ def _unlock(master):
     if r.returncode == 0 and r.stdout.strip():
         return r.stdout.strip(), ""
     return None, (r.stderr.strip() or r.stdout.strip())
+
+
+def bw_status():
+    r = subprocess.run(["bw", "status"], capture_output=True, text=True)
+    try:
+        return json.loads(r.stdout)
+    except (ValueError, TypeError):
+        return {"status": "unknown"}
+
+
+def bw_authenticated():
+    return bw_status().get("status") in ("locked", "unlocked")
+
+
+def bw_set_server(url):
+    subprocess.run(["bw", "config", "server", url],
+                   capture_output=True, text=True)
+
+
+def _login_result(r):
+    out, err = r.stdout.strip(), r.stderr.strip()
+    if r.returncode == 0:
+        return {"ok": True, "session": out}
+    low = (out + " " + err).lower()
+    if "two-step" in low or "two step" in low or "--code" in low:
+        return {"ok": False, "need2fa": True, "error": err or out}
+    return {"ok": False, "error": err or out}
+
+
+def bw_login_password(email, password, method=None, code=None):
+    cmd = ["bw", "login", email, password, "--raw"]
+    if method is not None and code:
+        cmd = ["bw", "login", email, password,
+               "--method", str(method), "--code", code, "--raw"]
+    return _login_result(subprocess.run(cmd, capture_output=True, text=True))
+
+
+def bw_login_apikey(client_id, client_secret):
+    env = dict(os.environ, BW_CLIENTID=client_id, BW_CLIENTSECRET=client_secret)
+    r = subprocess.run(["bw", "login", "--apikey"],
+                       capture_output=True, text=True, env=env)
+    if r.returncode == 0:
+        return {"ok": True}
+    return {"ok": False, "error": (r.stderr.strip() or r.stdout.strip())}
+
+
+def bw_logout():
+    subprocess.run(["bw", "logout"], capture_output=True, text=True)
+
+
+def sign_in():
+    """Guide the user through `bw login` with native dialogs. Returns True if
+    the account is signed in afterwards (the vault may still be locked)."""
+    if bw_authenticated():
+        return True
+    how = choose_list(["Email + master password", "API key (skips 2FA)"],
+                      "Sign in to Bitwarden:")
+    if not how:
+        return False
+    where = alert("Which Bitwarden server?",
+                  buttons=("Cancel", "Self-hosted", "bitwarden.com"))
+    if not where or where == "Cancel":
+        return False
+    if where == "Self-hosted":
+        url = ask_text("Server URL:", "https://")
+        if not url:
+            return False
+        bw_set_server(url)
+    else:
+        bw_set_server("https://bitwarden.com")
+
+    if how.startswith("API key"):
+        cid = ask_text("Client ID (Bitwarden → Settings → Security "
+                       "→ Keys → API key):")
+        if not cid:
+            return False
+        secret = ask_secret("Client Secret:")
+        if not secret:
+            return False
+        res = bw_login_apikey(cid, secret)
+        if not res["ok"]:
+            alert("Login failed:\n\n%s" % res.get("error", ""), icon="stop")
+            return False
+        return True
+
+    email = ask_text("Bitwarden email:")
+    if not email:
+        return False
+    pw = ask_secret("Master password:")
+    if not pw:
+        return False
+    res = bw_login_password(email, pw)
+    if res.get("need2fa"):
+        m = choose_list(["Authenticator app (TOTP)", "Email", "YubiKey"],
+                        "Two-step login method:")
+        method = {"Authenticator app (TOTP)": 0, "Email": 1,
+                  "YubiKey": 3}.get(m)
+        if method is None:
+            return False
+        code = ask_text("Enter your two-step login code:")
+        if not code:
+            return False
+        res = bw_login_password(email, pw, method=method, code=code)
+    if not res.get("ok"):
+        alert("Login failed:\n\n%s" % res.get("error", ""), icon="stop")
+        return False
+    if alert("Save your master password to the macOS Keychain so you won't be "
+             "asked to unlock each time?",
+             buttons=("Not now", "Save")) == "Save":
+        kc_set(pw)
+    return True
 
 
 def get_session():
