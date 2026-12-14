@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- launchd agent: run the sync whenever the inbox folder changes.
+     Replace USERNAME and the two paths, then install per the README.
+     WatchPaths fires on any change in the folder; the script picks the
+     newest CSV and exits quietly if there is none. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.user.icloud-bw-sync</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/Users/USERNAME/PasswordSync/icloud-bw-sync/sync.sh</string>
+  </array>
+
+  <key>WatchPaths</key>
+  <array>
+    <string>/Users/USERNAME/PasswordSync/inbox</string>
+  </array>
+
+  <key>RunAtLoad</key>
+  <false/>
+
+  <key>StandardOutPath</key>
+  <string>/Users/USERNAME/PasswordSync/out/launchd.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/USERNAME/PasswordSync/out/launchd.err.log</string>
+</dict>
+</plist>

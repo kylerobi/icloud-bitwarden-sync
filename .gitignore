@@ -1,0 +1,12 @@
+# Never commit real password data or local sync state
+PasswordSync/
+*.csv
+apple-import.csv
+baseline.json
+salt
+
+# macOS cruft
+.DS_Store
+
+# Built app bundle
+*.app/

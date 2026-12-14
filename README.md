@@ -1,0 +1,97 @@
+# iCloud-Bitwarden Sync (macOS)
+
+Keep **Apple Passwords** and **Bitwarden** in sync on macOS — as a small
+double-clickable app, or headless on a folder watch. No dependencies beyond
+Python 3 and the Bitwarden CLI.
+
+## What's automatic, and what isn't
+
+Apple provides no API to read or write iCloud passwords in the background — by
+design. So two steps stay manual and authenticated, and everything else is
+automatic:
+
+| Direction | How it works |
+|-----------|--------------|
+| **Apple → Bitwarden** | Automatic. New and changed logins from your export are written into Bitwarden. |
+| **Bitwarden → Apple** | Prepared, not automatic. The tool writes `apple-import.csv`; you do a one-click **Passwords → File → Import** (with your auth). |
+| **The export** | Manual: **Passwords → File → Export All Passwords…**. The app lets you pick that file; the headless mode watches a folder for it. |
+
+## Safety by design
+
+- **Dry run first.** Nothing is written to Bitwarden until you choose to apply.
+- **Never deletes. Never overwrites a conflict.** A login changed on both sides
+  since the last sync is reported, not guessed — you resolve it.
+- **3-way merge.** A local baseline (salted password **hashes** only, never
+  plaintext) lets each run tell what actually changed on which side.
+- **Plaintext is minimized.** The export is securely wiped after each run; the
+  only plaintext file produced is `apple-import.csv`, written `0600` — delete it
+  after importing.
+- Your Bitwarden master password lives in the **macOS Keychain**, nowhere else.
+
+## Requirements
+
+- macOS 13+ with the **Passwords** app.
+- **Bitwarden CLI**: `brew install bitwarden-cli`, then `bw login` once.
+- **Python 3**: `xcode-select --install` if `python3 -V` fails.
+
+## Option A — the app
+
+```sh
+chmod +x build-app.sh
+./build-app.sh
+```
+
+This assembles `~/Applications/iCloud-Bitwarden Sync.app`. First launch only:
+right-click it in Finder → **Open** (clears Gatekeeper for an unsigned local
+app). Then just double-click it. It walks you through:
+
+1. **Dry run** or **Sync now**.
+2. Pick your export CSV.
+3. Enter your Bitwarden master password (offers to save it to the Keychain so
+   you're not asked again).
+4. Shows a summary, with buttons to open the report or reveal the import file.
+
+Start with a **Dry run** and read the report before your first real sync.
+
+## Option B — headless, auto on export
+
+For hands-off running: a `launchd` agent fires the sync whenever an export CSV
+lands in a watched folder.
+
+1. Store your master password in the Keychain:
+   ```sh
+   security add-generic-password -s bw-master -a "$USER" -w
+   ```
+2. Edit the CONFIG block in `sync.sh` (paths; set `APPLY=1` only after a good
+   dry run).
+3. Edit `com.user.icloud-bw-sync.plist` — replace `USERNAME` with `echo $USER` —
+   and install it:
+   ```sh
+   cp com.user.icloud-bw-sync.plist ~/Library/LaunchAgents/
+   launchctl load ~/Library/LaunchAgents/com.user.icloud-bw-sync.plist
+   ```
+
+Drop an export into the watched folder and the sync runs on its own. Import
+`apple-import.csv` into Passwords afterward if it appears.
+
+## Files
+
+| File | Purpose |
+|------|---------|
+| `sync_engine.py` | The merge engine (parse, 3-way reconcile, write). |
+| `app_main.py` | The app's native-dialog controller. |
+| `build-app.sh` | Assembles the `.app` bundle locally. |
+| `sync.sh` | Headless wrapper: unlock, run, wipe export. |
+| `com.user.icloud-bw-sync.plist` | `launchd` agent for auto-on-export. |
+
+## Limits
+
+- Matching is by site domain + username (falling back to title). Entries that
+  can't be told apart (same site+username twice) are skipped and reported
+  rather than risk a wrong match — tidy duplicates and re-run.
+- Automatic change-propagation covers **passwords**. New entries carry notes and
+  TOTP across; edited notes/TOTP don't propagate on their own yet.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
