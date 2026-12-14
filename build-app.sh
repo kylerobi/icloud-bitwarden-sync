@@ -23,12 +23,32 @@ echo "Creating virtualenv and installing rumps (needs internet)…"
 "$APP/Contents/Resources/venv/bin/python3" -m pip install --quiet --upgrade pip
 "$APP/Contents/Resources/venv/bin/python3" -m pip install --quiet rumps
 
-echo "Downloading the Bitwarden CLI and bundling it (needs internet)…"
+echo "Downloading the native Bitwarden CLI and bundling it (needs internet)…"
 BIN="$APP/Contents/Resources/bin"
 mkdir -p "$BIN"
 TMP="$(mktemp -d)"
-if ! curl -fL "https://vault.bitwarden.com/download/?app=cli&platform=macos" \
-      -o "$TMP/bw.zip"; then
+# Pick the CLI build that matches this Mac's CPU, so it runs natively with no
+# Rosetta. Bitwarden ships per-arch macOS binaries on its GitHub releases.
+case "$(uname -m)" in
+  arm64)  BW_RE='bw-oss-macos-arm64-.*\.zip$' ;;
+  x86_64) BW_RE='bw-oss-macos-[0-9].*\.zip$' ;;
+  *) echo "Unsupported CPU: $(uname -m)"; exit 1 ;;
+esac
+BW_URL="$(curl -fsL "https://api.github.com/repos/bitwarden/clients/releases?per_page=30" \
+  | /usr/bin/python3 -c "
+import sys, json, re
+pat = re.compile(sys.argv[1])
+for r in json.load(sys.stdin):
+    if r['tag_name'].startswith('cli-'):
+        for a in r['assets']:
+            if pat.search(a['name']):
+                print(a['browser_download_url']); raise SystemExit
+" "$BW_RE")"
+if [ -z "$BW_URL" ]; then
+  echo "Could not find a native Bitwarden CLI build for $(uname -m). Re-run later."
+  exit 1
+fi
+if ! curl -fL "$BW_URL" -o "$TMP/bw.zip"; then
   echo "Could not download the Bitwarden CLI. Check your connection and re-run."
   exit 1
 fi
@@ -71,13 +91,11 @@ PL
 # launches without "unidentified developer" prompts.
 xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
 
-# Sanity-check that bw runs. The macOS bw is x64; on Apple Silicon it needs
-# Rosetta, which macOS offers to install automatically on first run.
+# Sanity-check that the native bw runs (no Rosetta needed).
 if ! "$BIN/bw" --version >/dev/null 2>&1; then
   echo
-  echo "Heads up: the bundled bw didn't run yet. On Apple Silicon Macs this is"
-  echo "usually Rosetta — macOS will offer to install it the first time you"
-  echo "use Sync. If it keeps failing, re-run this installer."
+  echo "Heads up: the bundled bw didn't run. Re-run this installer; if it keeps"
+  echo "failing, your network may have blocked the CLI download."
 fi
 
 echo

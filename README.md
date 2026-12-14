@@ -52,8 +52,8 @@ small virtualenv with [`rumps`](https://github.com/jaredks/rumps) for the
 menu-bar item **and the Bitwarden CLI itself** — so there's nothing else to
 install. It runs as a menu-bar-only agent (no Dock icon).
 
-> Apple Silicon: the bundled `bw` is an Intel binary, so the first sync may
-> trigger macOS's one-click Rosetta install. That's the only system prompt.
+> The installer picks the Bitwarden CLI build matching your Mac's CPU (Apple
+> Silicon or Intel), so it runs **natively — no Rosetta required**.
 
 Click the menu-bar icon → choose an action:
 
