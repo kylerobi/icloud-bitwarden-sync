@@ -4,6 +4,25 @@ Keep **Apple Passwords** and **Bitwarden** in sync on macOS — as a small
 double-clickable app, or headless on a folder watch. No dependencies beyond
 Python 3 and the Bitwarden CLI.
 
+## Download
+
+Grab the prebuilt app from the
+[**latest release**](https://github.com/kylerobi/icloud-bitwarden-sync/releases/latest)
+— the Bitwarden CLI and Python runtime are baked in, and it runs **natively
+(no Rosetta)**:
+
+1. Download and unzip `iCloud-Bitwarden-Sync-macOS.zip`, move
+   `iCloud-Bitwarden Sync.app` to `/Applications`.
+2. It's unsigned, so clear the download quarantine once (or right-click → **Open**):
+   ```sh
+   xattr -dr com.apple.quarantine "/Applications/iCloud-Bitwarden Sync.app"
+   ```
+3. Launch it — a lock icon appears in the menu bar. Sign in and sync from there.
+
+> The prebuilt download bundles the **Apple Silicon (arm64)** CLI. On an Intel
+> Mac, [build from source](#option-a--the-menu-bar-app) instead — the installer
+> fetches the native binary for your CPU.
+
 ## What's automatic, and what isn't
 
 Apple provides no API to read or write iCloud passwords in the background — by
