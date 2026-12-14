@@ -23,9 +23,11 @@ KC_SERVICE = "bw-master"
 KC_ACCOUNT = os.environ.get("USER") or "user"
 APP = "iCloud-Bitwarden Sync"
 
-# Finder-launched apps get a minimal PATH; make Homebrew's `bw` findable.
-os.environ["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get(
-    "PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+# Prefer the `bw` bundled inside the app (Resources/bin), then Homebrew, then
+# the system PATH. Prepending here means the engine subprocess inherits it too.
+_BIN = os.path.join(RES, "bin")
+os.environ["PATH"] = _BIN + ":/opt/homebrew/bin:/usr/local/bin:" + \
+    os.environ.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
 
 
 # ----------------------------- native dialogs --------------------------------

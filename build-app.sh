@@ -23,6 +23,19 @@ echo "Creating virtualenv and installing rumps (needs internet)…"
 "$APP/Contents/Resources/venv/bin/python3" -m pip install --quiet --upgrade pip
 "$APP/Contents/Resources/venv/bin/python3" -m pip install --quiet rumps
 
+echo "Downloading the Bitwarden CLI and bundling it (needs internet)…"
+BIN="$APP/Contents/Resources/bin"
+mkdir -p "$BIN"
+TMP="$(mktemp -d)"
+if ! curl -fL "https://vault.bitwarden.com/download/?app=cli&platform=macos" \
+      -o "$TMP/bw.zip"; then
+  echo "Could not download the Bitwarden CLI. Check your connection and re-run."
+  exit 1
+fi
+unzip -oq "$TMP/bw.zip" -d "$BIN"
+chmod +x "$BIN/bw"
+rm -rf "$TMP"
+
 cat > "$APP/Contents/MacOS/run" <<'RUN'
 #!/bin/bash
 # Finder-launched apps get a minimal PATH; add Homebrew locations for `bw`.
@@ -54,10 +67,22 @@ cat > "$APP/Contents/Info.plist" <<'PL'
 </plist>
 PL
 
-echo "Built: $APP"
+# Clear the quarantine flag (from the downloaded bw) across the bundle so it
+# launches without "unidentified developer" prompts.
+xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
+
+# Sanity-check that bw runs. The macOS bw is x64; on Apple Silicon it needs
+# Rosetta, which macOS offers to install automatically on first run.
+if ! "$BIN/bw" --version >/dev/null 2>&1; then
+  echo
+  echo "Heads up: the bundled bw didn't run yet. On Apple Silicon Macs this is"
+  echo "usually Rosetta — macOS will offer to install it the first time you"
+  echo "use Sync. If it keeps failing, re-run this installer."
+fi
+
 echo
-echo "A lock icon appears in the menu bar when you launch it."
-echo "First launch only: right-click the app in Finder → Open, then confirm"
-echo "(clears Gatekeeper for an unsigned local app)."
-echo "If you move the app later, re-run this script — the bundled venv is"
-echo "tied to its build location."
+echo "Built: $APP"
+echo "A lock icon appears in the menu bar when you launch it. Everything —"
+echo "sign-in included — happens in the app; no Terminal needed from here on."
+echo "If you move the app later, run this installer again (the bundled Python"
+echo "environment is tied to its build location)."

@@ -31,24 +31,29 @@ automatic:
 ## Requirements
 
 - macOS 13+ with the **Passwords** app.
-- **Bitwarden CLI**: `brew install bitwarden-cli`. Used only in the background —
-  you **sign in from the app**, not the Terminal.
+- **Internet access** the first time you build (the installer downloads the
+  Bitwarden CLI and the `rumps` library and bundles them into the app).
 - **Python 3**: `xcode-select --install` if `python3 -V` fails.
+
+The Bitwarden CLI is **bundled into the app** by the installer — nothing to
+install separately, and you sign in from the app, never the Terminal.
 
 ## Option A — the menu-bar app
 
 A lock icon lives in the macOS menu bar; click it to sync.
 
-```sh
-chmod +x build-app.sh
-./build-app.sh
-```
+**Install by double-clicking `Install.command`** in Finder — no Terminal typing.
+(If you downloaded this as a ZIP rather than cloning, macOS may strip the
+executable bit; then run `chmod +x Install.command` once, or just run
+`./build-app.sh`.)
 
-This assembles `~/Applications/iCloud-Bitwarden Sync.app`, bundling a small
-virtualenv with [`rumps`](https://github.com/jaredks/rumps) for the menu-bar
-item (needs internet once, at build time). First launch only: right-click it in
-Finder → **Open** (clears Gatekeeper for an unsigned local app). After that it
-runs as a menu-bar-only agent (no Dock icon).
+The installer assembles `~/Applications/iCloud-Bitwarden Sync.app`, bundling a
+small virtualenv with [`rumps`](https://github.com/jaredks/rumps) for the
+menu-bar item **and the Bitwarden CLI itself** — so there's nothing else to
+install. It runs as a menu-bar-only agent (no Dock icon).
+
+> Apple Silicon: the bundled `bw` is an Intel binary, so the first sync may
+> trigger macOS's one-click Rosetta install. That's the only system prompt.
 
 Click the menu-bar icon → choose an action:
 
@@ -100,7 +105,8 @@ Drop an export into the watched folder and the sync runs on its own. Import
 | `sync_core.py` | Shared helpers: dialogs, Keychain, unlock, run. |
 | `menubar_app.py` | The menu-bar (status bar) app. |
 | `app_main.py` | No-dependency one-shot variant (same flow, no menu bar). |
-| `build-app.sh` | Assembles the `.app` bundle (with a `rumps` venv) locally. |
+| `Install.command` | Double-click installer (runs `build-app.sh`). |
+| `build-app.sh` | Assembles the `.app`, bundling `rumps` and the `bw` CLI. |
 | `sync.sh` | Headless wrapper: unlock, run, wipe export. |
 | `com.user.icloud-bw-sync.plist` | `launchd` agent for auto-on-export. |
 
