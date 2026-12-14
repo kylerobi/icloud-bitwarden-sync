@@ -1,5 +1,7 @@
 # iCloud-Bitwarden Sync (macOS)
 
+<img src="icon/icon_1024.png" alt="App icon" width="120" align="right">
+
 Keep **Apple Passwords** and **Bitwarden** in sync on macOS — as a small
 double-clickable app, or headless on a folder watch. No dependencies beyond
 Python 3 and the Bitwarden CLI.

@@ -21,7 +21,13 @@ import sync_core as c  # noqa: E402
 
 class SyncApp(rumps.App):
     def __init__(self):
-        super().__init__("\U0001F510", quit_button=None)  # lock icon in the bar
+        icon = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "menubar.png")
+        if os.path.exists(icon):
+            # Template image adapts to light/dark menu bars automatically.
+            super().__init__("", icon=icon, template=True, quit_button=None)
+        else:
+            super().__init__("\U0001F510", quit_button=None)  # emoji fallback
         self.menu = [
             "Sync now (apply)",
             "Dry run (preview)",

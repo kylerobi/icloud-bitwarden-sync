@@ -17,6 +17,10 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$SRC/menubar_app.py" "$SRC/app_main.py" "$SRC/sync_core.py" \
    "$SRC/sync_engine.py" "$APP/Contents/Resources/"
+# App icon (Finder/Get Info) and the menu-bar template icon.
+cp "$SRC/icon/AppIcon.icns" "$APP/Contents/Resources/" 2>/dev/null || true
+cp "$SRC/icon/menubar.png" "$SRC/icon/menubar@2x.png" \
+   "$APP/Contents/Resources/" 2>/dev/null || true
 
 echo "Creating virtualenv and installing rumps (needs internet)…"
 /usr/bin/python3 -m venv "$APP/Contents/Resources/venv"
@@ -77,6 +81,7 @@ cat > "$APP/Contents/Info.plist" <<'PL'
   <key>CFBundleDisplayName</key><string>iCloud-Bitwarden Sync</string>
   <key>CFBundleIdentifier</key><string>local.icloud-bw-sync</string>
   <key>CFBundleExecutable</key><string>run</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleVersion</key><string>1.0</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
